@@ -71,13 +71,18 @@ setInterval(() => {
     }
 }, 30_000) // check every 30 seconds
 
-let phoneNumber = "911234567890"
+const phoneNumber = (process.env.PHONE_NUMBER || '').replace(/\D/g, '')
 let owner = JSON.parse(fs.readFileSync('./data/owner.json'))
 
 global.botname = "KNIGHT BOT"
 global.themeemoji = "•"
-const pairingCode = !!phoneNumber || process.argv.includes("--pairing-code")
+
+const pairingCode = Boolean(phoneNumber) || process.argv.includes("--pairing-code")
 const useMobile = process.argv.includes("--mobile")
+
+if (process.env.PHONE_NUMBER && !phoneNumber) {
+    throw new Error('PHONE_NUMBER is invalid. Use your international number without +, spaces or dashes.')
+}
 
 // Only create readline interface if we're in an interactive environment
 const rl = process.stdin.isTTY ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null
@@ -220,16 +225,51 @@ async function startXeonBotInc() {
 
     XeonBotInc.serializeM = (m) => smsg(XeonBotInc, m, store)
 
-    // Handle pairing code
-    if (pairingCode && !XeonBotInc.authState.creds.registered) {
-        if (useMobile) throw new Error('Cannot use pairing code with mobile api')
+   // Connection handling
+let pairingCodeRequested = false
+let pairingTimer = null
 
-        let phoneNumber
-        if (!!global.phoneNumber) {
-            phoneNumber = global.phoneNumber
-        } else {
-            phoneNumber = await question(chalk.bgBlack(chalk.greenBright(`Please type your WhatsApp number 😍\nFormat: 6281376552730 (without + or spaces) : `)))
+XeonBotInc.ev.on('connection.update', async (s) => {
+    const { connection, lastDisconnect, qr } = s
+
+    // Request pairing code only once, after the socket starts connecting
+    if (
+        connection === 'connecting' &&
+        pairingCode &&
+        phoneNumber &&
+        !state.creds.registered &&
+        !pairingCodeRequested
+    ) {
+        pairingCodeRequested = true
+
+        if (useMobile) {
+            console.error('Pairing codes cannot be used with the mobile API.')
+            return
         }
+
+        pairingTimer = setTimeout(async () => {
+            try {
+                const code = await XeonBotInc.requestPairingCode(phoneNumber)
+
+                console.log(
+                    chalk.black(chalk.bgGreen('Your Pairing Code: ')),
+                    chalk.black(chalk.white(code?.match(/.{1,4}/g)?.join('-') || code))
+                )
+
+                console.log(chalk.yellow(
+                    '\nOpen WhatsApp > Linked Devices > Link a Device > Link with phone number instead.'
+                ))
+            } catch (error) {
+                console.error('Pairing code request failed:', error?.message || error)
+                console.log(chalk.red('WhatsApp pairing could not be completed. Check the connection before retrying.'))
+            }
+        }, 8000)
+    }
+
+    if (connection === 'open' && pairingTimer) {
+        clearTimeout(pairingTimer)
+        pairingTimer = null
+    }
 
         // Clean the phone number - remove any non-digit characters
         phoneNumber = phoneNumber.replace(/[^0-9]/g, '')
@@ -319,15 +359,15 @@ async function startXeonBotInc() {
             }
 
             if (isLoggedOut) {
-                try {
-                    rmSync('./session', { recursive: true, force: true })
-                    console.log(chalk.yellow('Session folder deleted. Please re-authenticate.'))
-                } catch (error) {
-                    console.error('Error deleting session:', error)
-                }
-                console.log(chalk.red('Session logged out. Please re-authenticate.'))
-                return
-            }
+    if (pairingTimer) {
+        clearTimeout(pairingTimer)
+        pairingTimer = null
+    }
+
+    console.log(chalk.red('WhatsApp session is logged out.'))
+    console.log(chalk.yellow('Your session files have been preserved. Re-authentication may be required.'))
+    return
+}
 
             if (shouldReconnect) {
                 console.log(chalk.yellow('Reconnecting...'))
@@ -414,12 +454,4 @@ process.on('uncaughtException', (err) => {
 
 process.on('unhandledRejection', (err) => {
     console.error('Unhandled Rejection:', err)
-})
-
-let file = require.resolve(__filename)
-fs.watchFile(file, () => {
-    fs.unwatchFile(file)
-    console.log(chalk.redBright(`Update ${__filename}`))
-    delete require.cache[file]
-    require(file)
 })
