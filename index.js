@@ -102,6 +102,11 @@ async function startXeonBotInc() {
         const { state, saveCreds } = await useMultiFileAuthState(`./session`)
         const msgRetryCounterCache = new NodeCache()
 
+        if (!state.creds.registered && !phoneNumber) {
+            console.log(chalk.yellow('No saved WhatsApp login found and PHONE_NUMBER is not set.'))
+            console.log(chalk.yellow('Set PHONE_NUMBER (country code + number, no +) to get a pairing code in these logs, and mount a volume at /app/session so the login persists.'))
+        }
+
         const XeonBotInc = makeWASocket({
             version,
             logger: pino({ level: 'silent' }),
