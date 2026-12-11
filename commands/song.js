@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { toAudio } = require('../lib/converter');
 const APIs = require('../lib/api');
+const { ytdlpSongDownload } = require('../lib/ytdlp');
 
 const {
   UA,
@@ -128,7 +129,16 @@ async function songCommand(sock, chatId, message) {
       { name: 'Izumi', method: () => APIs.getIzumiDownloadByUrl(video.url) },
     ];
 
-    for (const apiMethod of apiMethods) {
+    try {
+      audioBuffer = await ytdlpSongDownload(video.url);
+      audioData = {};
+      console.log(`[song] OK via yt-dlp (${audioBuffer.length} bytes)`);
+    } catch (e) {
+      console.log('[song] yt-dlp failed:', e.message);
+      audioBuffer = null;
+    }
+
+    for (const apiMethod of audioBuffer?.length ? [] : apiMethods) {
       try {
         audioData = await apiMethod.method();
         const audioUrl =
